@@ -11,7 +11,6 @@ import { annualStats, cpiAnnual, indexOfDate, periodStats, twrIndex } from '../e
 import { rebalance, resolveTargets, type RebalanceMode } from '../engine/rebalance';
 import { getPit38, loadTaxSettings, saveTaxSettings, type TaxSettings } from '../engine/tax';
 import { kindFromName, renameAccountReferences, renamePit38Keys, stripKindMarkers } from '../engine/accounts';
-import { GPW_INDICES, getGpwMap } from '../engine/gpwmap';
 import { DATA, ROOT, loadState, newId, readJson, saveBrokerPrices, saveOperations, writeJson } from '../engine/store';
 import type { BrokerQuote } from '../importers/common';
 import type { Instrument, Model, Operation, TagTarget } from '../engine/types';
@@ -216,19 +215,6 @@ app.get('/api/bonds', (c) => {
     cpiLagMonths: b.cpiLagMonths,
     refLagDays: b.refLagDays,
   });
-});
-
-app.get('/api/gpw-map/indices', (c) => c.json({ indices: Object.entries(GPW_INDICES).map(([id, v]) => ({ id, name: v.name })) }));
-
-app.get('/api/gpw-map/:index', async (c) => {
-  const index = c.req.param('index');
-  if (!GPW_INDICES[index]) return c.json({ error: 'Nieznany indeks' }, 404);
-  const force = c.req.query('force') === '1' || c.req.query('refresh') === '1';
-  try {
-    return c.json(await getGpwMap(index, force));
-  } catch (e: any) {
-    return c.json({ error: e.message }, 502);
-  }
 });
 
 app.get('/api/benchmarks', async (c) => {

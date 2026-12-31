@@ -3,7 +3,6 @@ import { api } from "./api";
 import { Summary } from "./views/Summary";
 import { Composition } from "./views/Composition";
 import { Mapa } from "./views/Mapa";
-import { GpwMapa } from "./views/GpwMapa";
 import { Returns } from "./views/Returns";
 import { ValueContrib } from "./views/ValueContrib";
 import { Annual } from "./views/Annual";
@@ -28,7 +27,6 @@ import {
   LineChart,
   ListOrdered,
   Map as MapIcon,
-  Globe2,
   Percent,
   Scale,
   Tags as TagsIcon,
@@ -41,7 +39,6 @@ import {
 // menu sections, in display order
 const SECTIONS = [
   { id: "info", label: "Portfel" },
-  { id: "markets", label: "Rynki" },
   { id: "rebalance", label: "Rebalancing" },
   { id: "tax", label: "Podatki" },
   { id: "data", label: "Dane i ustawienia" },
@@ -68,13 +65,6 @@ const VIEWS = [
     icon: MapIcon,
     label: "Mapa portfela",
     perPortfolio: true,
-  },
-  {
-    id: "gpw-mapa",
-    section: "markets",
-    icon: Globe2,
-    label: "Mapa GPW",
-    perPortfolio: false,
   },
   {
     id: "obligacje",
@@ -218,7 +208,11 @@ export function App() {
     }
   };
 
-  const current = VIEWS.find((v) => v.id === view)!;
+  const current = VIEWS.find((v) => v.id === view) ?? VIEWS[0];
+  // a removed/unknown hash (e.g. a deleted view) falls back to the dashboard
+  useEffect(() => {
+    if (!VIEWS.some((v) => v.id === view)) setView("summary");
+  }, [view]);
   return (
     <div className={"app" + (collapsed ? " collapsed" : "")}>
       <aside>
@@ -303,7 +297,7 @@ export function App() {
         {error && <div className="error">{error}</div>}
         {!summary ? (
           <div className="muted">Liczę portfel…</div>
-        ) : summary.portfolios.length === 0 && view !== "portfele" && view !== "gpw-mapa" ? (
+        ) : summary.portfolios.length === 0 && view !== "portfele" ? (
           <div className="card">
             <h3 style={{ marginTop: 0 }}>Zacznij od utworzenia portfela</h3>
             <p className="muted">
@@ -324,7 +318,6 @@ export function App() {
             )}
             {view === "composition" && portfolio && <Composition id={portfolio} />}
             {view === "mapa" && portfolio && <Mapa id={portfolio} />}
-            {view === "gpw-mapa" && <GpwMapa />}
             {view === "obligacje" && <Obligacje onChange={reload} />}
             {view === "returns" && portfolio && <Returns id={portfolio} />}
             {view === "value" && portfolio && <ValueContrib id={portfolio} />}
