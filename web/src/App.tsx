@@ -303,7 +303,7 @@ export function App() {
         {error && <div className="error">{error}</div>}
         {!summary ? (
           <div className="muted">Liczę portfel…</div>
-        ) : summary.portfolios.length === 0 && view !== "portfele" && view !== "gpw-mapa" && view !== "obligacje" ? (
+        ) : summary.portfolios.length === 0 && view !== "portfele" && view !== "gpw-mapa" ? (
           <div className="card">
             <h3 style={{ marginTop: 0 }}>Zacznij od utworzenia portfela</h3>
             <p className="muted">
