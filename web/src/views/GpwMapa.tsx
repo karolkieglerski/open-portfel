@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ReactECharts from 'echarts-for-react';
-import { Download, ExternalLink } from 'lucide-react';
+import { Download, ExternalLink, RefreshCw } from 'lucide-react';
 import { num, pct } from '../api';
 
 /** GPW market map: tile size = index weight, colour = session/YTD change (GPW Benchmark + Yahoo). */
@@ -35,10 +35,10 @@ export function GpwMapa() {
   ]);
   const [index, setIndex] = useState('wig20');
   const [metric, setMetric] = useState<Metric>('d1');
-  const [data, setData] = useState<{ name: string; date: string | null; constituents: Constituent[] } | null>(null);
+  const [data, setData] = useState<({ name: string; date: string | null; fetchedAt?: string; cached?: boolean; stale?: boolean; constituents: Constituent[] }) | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [reloadKey, setReloadKey] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const chartRef = useRef<ReactECharts>(null);
 
   useEffect(() => {
@@ -48,22 +48,29 @@ export function GpwMapa() {
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    let alive = true;
-    setLoading(true);
+  const load = (idx: string, force = false) => {
+    if (force) setRefreshing(true);
+    else setLoading(true);
     setError('');
-    fetch(`/api/gpw-map/${index}`)
+    let alive = true;
+    fetch(`/api/gpw-map/${idx}${force ? '?force=1' : ''}`)
       .then(async (r) => {
         const j = await r.json();
         if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
         if (alive) setData(j);
       })
       .catch((e) => alive && setError(e.message))
-      .finally(() => alive && setLoading(false));
+      .finally(() => {
+        if (!alive) return;
+        setLoading(false);
+        setRefreshing(false);
+      });
     return () => {
       alive = false;
     };
-  }, [index, reloadKey]);
+  };
+
+  useEffect(() => load(index), [index]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows = data?.constituents ?? [];
   const scale = Math.max(SCALE_FLOOR[metric], ...rows.map((r) => Math.abs(r[metric] ?? 0)));
@@ -154,6 +161,9 @@ export function GpwMapa() {
               YTD
             </button>
           </div>
+          <button className="link-btn" onClick={() => load(index, true)} disabled={refreshing} title="Pobierz ponownie skład indeksu i notowania (domyślnie dane są czytane z pliku do następnego dnia)">
+            <RefreshCw size={14} aria-hidden className={refreshing ? 'spin' : ''} /> {refreshing ? 'Odświeżam…' : 'Odśwież'}
+          </button>
           <button className="link-btn" onClick={savePng} title="Zapisz mapę jako PNG">
             <Download size={14} aria-hidden /> Pobierz PNG
           </button>
@@ -172,9 +182,17 @@ export function GpwMapa() {
             <span className="muted">
               · {data.name} · portfel indeksu z {data.date ?? '?'} · {resolved}/{rows.length} spółek z notowaniami
               {avg != null && <> · średnia {metric === 'd1' ? 'sesyjna' : 'YTD'} {pct(avg)}</>}
+              {data.fetchedAt && <> · pobrano {new Date(data.fetchedAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}</>}
+              {data.stale && <> · <b>dane archiwalne (źródło chwilowo niedostępne)</b></>}
             </span>
           )}
         </div>
+        {data && resolved === 0 && !loading && (
+          <div className="warn" style={{ marginTop: 8 }}>
+            Skład i wagi są z GPW, ale notowania (kolory) nie dotarły z Yahoo — mogło wystąpić chwilowe ograniczenie zapytań.
+            Kliknij <b>Odśwież</b> za kilka minut; ostatnie udane notowania są zapisywane w pliku i używane ponownie.
+          </div>
+        )}
         <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
           Rozmiar kafelka = udział spółki w indeksie (GPW Benchmark). Skład i wagi pobierane z gpwbenchmark.pl, notowania z Yahoo Finance; dane mogą być opóźnione.
         </div>
@@ -185,7 +203,7 @@ export function GpwMapa() {
           <div className="error">
             Nie udało się pobrać mapy: {error}
             <div style={{ marginTop: 8 }}>
-              <button onClick={() => setReloadKey((k) => k + 1)}>Spróbuj ponownie</button>
+              <button onClick={() => load(index, true)}>Spróbuj ponownie</button>
             </div>
           </div>
         )}

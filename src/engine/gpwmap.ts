@@ -120,12 +120,14 @@ interface CompositionRow {
   weight: number;
 }
 
-/** Index portfolio table (instrument, ISIN, weight) from GPW Benchmark, cached 12 h. */
-export async function fetchComposition(indexId: string): Promise<{ date: string | null; rows: CompositionRow[] }> {
+/** Index portfolio table (instrument, ISIN, weight) from GPW Benchmark, cached 24 h. */
+export async function fetchComposition(indexId: string, force = false): Promise<{ date: string | null; rows: CompositionRow[] }> {
   const def = GPW_INDICES[indexId];
   if (!def) throw new Error('Nieznany indeks');
-  const cached = readCache<{ date: string | null; rows: CompositionRow[] }>(`composition-${indexId}.json`, 12 * 3600e3);
-  if (cached) return cached;
+  if (!force) {
+    const cached = readCache<{ date: string | null; rows: CompositionRow[] }>(`composition-${indexId}.json`, 24 * 3600e3);
+    if (cached) return cached;
+  }
 
   const url = `https://www.gpwbenchmark.pl/ajaxindex.php?action=GPWIndexes&start=ajaxPortfolio&format=json&lang=PL&isin=${def.isin}`;
   const raw = await curlText(url, `https://www.gpwbenchmark.pl/karta-indeksu?isin=${def.isin}`);
@@ -174,12 +176,14 @@ interface Quote {
   ytd: number | null;
 }
 
-/** Last-session and YTD % change from a ~14-month daily chart, cached 4 h. */
-export async function fetchQuote(symbol: string): Promise<Quote> {
+/** Last-session and YTD % change from a ~14-month daily chart, cached 12 h (failures 10 min). */
+export async function fetchQuote(symbol: string, force = false): Promise<Quote> {
   const file = `quote-${symbol.replace(/[^A-Za-z0-9._-]/g, '_')}.json`;
-  const cached = readCache<Quote>(file, 4 * 3600e3);
-  if (cached) return cached;
-  if (readCache<{ failed: true }>(`fail-${file}`, 10 * 60e3)) return { price: null, d1: null, ytd: null };
+  if (!force) {
+    const cached = readCache<Quote>(file, 12 * 3600e3);
+    if (cached) return cached;
+    if (readCache<{ failed: true }>(`fail-${file}`, 10 * 60e3)) return { price: null, d1: null, ytd: null };
+  }
   const empty: Quote = { price: null, d1: null, ytd: null };
   const p1 = Math.floor((Date.now() - 420 * 86400e3) / 1000);
   const p2 = Math.floor(Date.now() / 1000);
@@ -226,25 +230,75 @@ async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Prom
 
 const inflight = new Map<string, Promise<unknown>>();
 
-/** Full map for one index (composition + resolved symbols + changes). */
-export async function getGpwMap(indexId: string) {
-  const existing = inflight.get(indexId);
-  if (existing) return existing;
+/** Local calendar day (YYYY-MM-DD) — the map refreshes automatically only on a new day. */
+function localDay(d = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export interface GpwMapSnapshot {
+  index: string;
+  name: string;
+  date: string | null;
+  fetchedAt: string;
+  constituents: GpwConstituent[];
+}
+
+const snapFile = (indexId: string) => `map-${indexId}.json`;
+
+/**
+ * Full map for one index, persisted as a daily snapshot:
+ * same-day reads come straight from cache/gpw/map-<index>.json (no network);
+ * a new day or `force` rebuilds. Failed quote refreshes fall back to the
+ * previous snapshot's values so a transient Yahoo/GPW block does not grey out the map.
+ */
+export async function getGpwMap(indexId: string, force = false): Promise<GpwMapSnapshot & { cached: boolean; stale?: boolean }> {
+  const existing = inflight.get(indexId + (force ? ':force' : ''));
+  if (existing) return existing as Promise<GpwMapSnapshot & { cached: boolean }>;
+
   const job = (async () => {
-    const def = GPW_INDICES[indexId];
-    const comp = await fetchComposition(indexId);
-    const withSym = await pool(comp.rows, 5, async (row) => ({
-      ...row,
-      yahoo: await resolveYahoo(row.ticker, row.isin),
-    }));
-    const quotes = await pool(withSym, 5, async (row) => (row.yahoo ? fetchQuote(row.yahoo) : { price: null, d1: null, ytd: null }));
-    const constituents: GpwConstituent[] = withSym.map((r, i) => ({ ...r, ...quotes[i] }));
-    return { index: indexId, name: def.name, date: comp.date, constituents };
+    const prev = readCache<GpwMapSnapshot>(snapFile(indexId), Infinity);
+    if (!force && prev && prev.fetchedAt?.slice(0, 10) === localDay()) {
+      return { ...prev, cached: true };
+    }
+    try {
+      const def = GPW_INDICES[indexId];
+      const comp = await fetchComposition(indexId, force);
+      const prevByIsin = new Map((prev?.constituents ?? []).map((c) => [c.isin, c]));
+      const withSym = await pool(comp.rows, 5, async (row) => ({
+        ...row,
+        yahoo: await resolveYahoo(row.ticker, row.isin),
+      }));
+      const quotes = await pool(withSym, 5, async (row) => {
+        if (!row.yahoo) return { price: null, d1: null, ytd: null };
+        const q = await fetchQuote(row.yahoo, force);
+        if (q.d1 == null && q.ytd == null) {
+          const old = prevByIsin.get(row.isin); // last known good — keep colours across a failed refresh
+          if (old && (old.d1 != null || old.ytd != null)) {
+            return { price: old.price ?? q.price, d1: old.d1 ?? q.d1, ytd: old.ytd ?? q.ytd };
+          }
+        }
+        return q;
+      });
+      const constituents: GpwConstituent[] = withSym.map((r, i) => ({ ...r, ...quotes[i] }));
+      const snap: GpwMapSnapshot = {
+        index: indexId,
+        name: def.name,
+        date: comp.date,
+        fetchedAt: new Date().toISOString(),
+        constituents,
+      };
+      writeCache(snapFile(indexId), snap);
+      return { ...snap, cached: false };
+    } catch (e) {
+      if (prev) return { ...prev, cached: true, stale: true }; // source down — serve last snapshot
+      throw e;
+    }
   })();
-  inflight.set(indexId, job);
+
+  inflight.set(indexId + (force ? ':force' : ''), job);
   try {
     return await job;
   } finally {
-    inflight.delete(indexId);
+    inflight.delete(indexId + (force ? ':force' : ''));
   }
 }

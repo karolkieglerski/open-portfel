@@ -223,8 +223,9 @@ app.get('/api/gpw-map/indices', (c) => c.json({ indices: Object.entries(GPW_INDI
 app.get('/api/gpw-map/:index', async (c) => {
   const index = c.req.param('index');
   if (!GPW_INDICES[index]) return c.json({ error: 'Nieznany indeks' }, 404);
+  const force = c.req.query('force') === '1' || c.req.query('refresh') === '1';
   try {
-    return c.json(await getGpwMap(index));
+    return c.json(await getGpwMap(index, force));
   } catch (e: any) {
     return c.json({ error: e.message }, 502);
   }
