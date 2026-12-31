@@ -6,12 +6,15 @@ Lokalna aplikacja do śledzenia portfela i rebalancingu (używana 2–3× w roku
 
 ```bash
 npm run dev          # API :5181 + UI :5180 (http://localhost:5180)
+PORTFEL_DEMO=1 npm run dev   # start na danych przykładowych z examples/data (domyślnie pusta aplikacja)
 npm run report       # podsumowanie w terminalu (--offline = bez pobierania cen)
 npm run prices       # wymuś pobranie wszystkich cen
 npm run import -- <plik> [--portfolio dlugo] [--account "XTB"] [--commit]
 npm run check [-- --expect imports/portal-check-<data>.json]   # konta: aktywa, gotówka, zgodność z portalami
 npm run typecheck
 ```
+
+Domyślnie (bez `data/config.json`) aplikacja jest pusta — portfele, grupy i konta tworzy się w UI (**Dane i ustawienia → Portfele i grupy**). `examples/data/` to wyłącznie zestaw demo/testowy (2 portfele + grupa „razem"), używany tylko z `PORTFEL_DEMO=1`.
 
 ## Dane (`data/`)
 
@@ -22,7 +25,7 @@ npm run typecheck
   - `source`: myfund (migracja), xtb, mbank, revolut, manual, reconcile.
 - `instruments.json` – walory: `ticker, name, type, currency, riskCurrency?, source, tag?, aliases {xtb, mbank, revolut}`. `portfolio` = portfel, do którego walor zawsze należy, niezależnie od konta (akcje pojedynczych spółek → `ofens`; silnik dokłada parę przepływów, więc saldo konta w drugim portfelu się nie zmienia – `effectiveOperations` w `engine.ts`). `riskCurrency` = waluta, od której zależy wartość (grupowanie „Waluta” w Składzie); domyślnie złoto → USD, reszta → `currency`.
   - `source.kind`: `yahoo {symbol, divisor?}`, `gold {ounces}` (GC=F × USD/PLN z NBP), `bond {series}` (wzór z `bonds.json`), `manual` (ceny w `manual-prices.json`).
-- `config.json` – portfele (`dlugo`, `ofens`), grupa `razem`, konta (z `brokerAccountNo` do rozpoznawania plików; `kind: "cash"` = konto bankowe z gotówką do inwestycji, w Rebalancingu widoczne także przy 0 zł), `goldSellSpreadPct`, `cashTag`.
+- `config.json` – portfele (`{id,name,currency:'PLN',kind?}`; `kind` = `IKE`/`IKZE`/`regular` dla całego portfela), dowolne grupy (`{id,name,members[]}`; domyślnie brak), konta (z `brokerAccountNo` do rozpoznawania plików; `kind`: `IKE`/`IKZE`/`regular`/`cash`/`bonds`/`physical`/`crypto`; `kind:"cash"` = konto bankowe z gotówką do inwestycji, w Rebalancingu widoczne także przy 0 zł), `goldSellSpreadPct`, `cashTag`. Portfele/grupy/konta edytuje się w UI (widok `Portfele.tsx`, trasy `/api/portfolios|groups|accounts`); zmiana nazwy konta przenosi się kaskadowo przez operacje i klucze PIT-38 (`accounts.ts`). Dopiski IKE/IKZE w nazwach („XTB IKZE", „mBank IKE") można przenieść do flag przyciskiem normalizacji (`POST /api/accounts/normalize`).
 - `model.json` – portfel wzorcowy per `scope`: wagi tagów (`target` %, `band` ± pp, bez `band` = reguła 5/25: min(5 pp, 25% wagi)). Grupa (`razem`) ma zamiast tagów `portfolios {dlugo: %, ofens: %}` – jej cele tagów = Σ waga portfela × waga tagu (`resolveTargets` w `rebalance.ts`). Próg `minTrade` w rebalancingu pomija transakcje poniżej kwoty i oddaje te pieniądze innym tagom.
 - `broker-prices.json` – kursy z raportu brokera (import XTB czyta arkusz „Open Positions”: „Current price” = kurs sprzedaży, plus wartość/ilość w PLN, czyli z kursem walut XTB). Używane tylko dla kont tego brokera, od dnia raportu, przez `brokerPriceValidHours` (config, domyślnie 72 h) albo do dnia, w którym Yahoo ma nowszą sesję; potem automatycznie Yahoo. W Składzie kurs ma znaczek „XTB”.
 - `bonds.json` – parametry serii obligacji skarbowych, CPI (r/r, GUS), stopa ref. NBP.
@@ -36,6 +39,8 @@ npm run typecheck
 - `src/engine/` – `engine.ts` (dzienne przeliczenie portfeli), `returns.ts` (TWR, MWR/XIRR), `rebalance.ts`, `bonds.ts`, `market.ts` (Yahoo, NBP, cache w `cache/`), `benchmarks.ts`, `tax.ts` (PIT-38 z księgi operacji: FIFO per konto+walor, dzień rozliczenia T+1/T+2, kurs NBP z dnia poprzedzającego, straty, dywidendy/WHT, złoto), `store.ts`. Testy podatkowe: `npm test` (`tax.test.ts`).
 - `src/importers/` – parsery XTB (.xlsx), mBank eMakler (.csv cp1250), Revolut X (.csv) + wykrywanie duplikatów. Konto pliku: numer z pliku (`brokerAccountNo`) albo jedyne konto danego brokera; `cashAccount` konta = gdzie księgować gotówkę (Revolut → „Gotówka”).
 - `src/server/index.ts` – API Hono (m.in. `GET /api/instrument/:portfel/:ticker` – dzienna historia wartości, wkładu netto i dywidend waloru; `GET /api/pit38[?force=1]` + `PUT /api/pit38/settings` – raport PIT-38 i jego ustawienia; `GET /api/portfolio/:id` zawiera też `tickerChanges` – zmiana dzisiaj i YTD per walor liczona z wartości na jednostkę, żeby kupno/sprzedaż nie udawały ruchu kursu). `web/src/` – UI React + ECharts; zakładka **PIT-38** (`views/Pit38.tsx`, sekcja menu „Podatki”) liczy podatek z operacji, nie z plików brokera, a **Mapa portfela** (`views/Mapa.tsx`, sekcja „Podsumowanie”) to treemap w stylu market map: rozmiar kafelka = udział w portfelu, kolor = Dzisiaj/YTD/Zysk od zakupu, grupowanie Tag/Konto/Portfel, klik kafelka otwiera `InstrumentModal`, eksport PNG. Wspólny styl wykresów (kolory: wartość niebieska, wkład żółty ciągły, zysk zielony, kupno/sprzedaż zielone/czerwone kropki) – `web/src/chart.ts`; nowe wykresy budować na `timeBase`/`barBase` i `S`. Pełna historia notowań do wykresu kursu: `fetchYahooMax` (cache `cache/yahoo-max`).
+- Nowe widoki: **Portfele i grupy** (`views/Portfele.tsx`, sekcja „Dane i ustawienia") – CRUD portfeli/grup/kont + flagi IKE/IKZE; **Obligacje** (`views/Obligacje.tsx`, sekcja „Portfel") – serie z `/api/bonds` (bieżąca stopa z `periodRate`), stan posiadania i prowadzenie operacji KUP/SPRZEDAJ (kupony ROR/DOR i tak dopisuje silnik); **Mapa GPW** (`views/GpwMapa.tsx`, osobna sekcja menu „Rynki") – treemap indeksów WIG20/mWIG40/sWIG80/WIG140.
+- `gpwmap.ts` – skład i wagi indeksów z gpwbenchmark.pl (ajax `ajaxPortfolio`, ISIN-y indeksów na `gpwbenchmark.pl/notowania`), symbole Yahoo przez ISIN (override dla największych), zmiana d1/YTD z wykresu Yahoo; cache w `cache/gpw/`. Uwaga: WAF GPW resetuje Node `fetch` (ECONNRESET), a Yahoo potrafi 429 – dlatego oba źródła pobierane są przez `curl` (HTTP/2 + nagłówki) z cache i cache negatywnym. Trasy: `GET /api/gpw-map/indices`, `GET /api/gpw-map/:index`.
 
 ## Częste zadania
 
