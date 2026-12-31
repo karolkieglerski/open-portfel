@@ -47,7 +47,7 @@ export function InstrumentLink({ portfolio, ticker, children }: { portfolio: str
   );
 }
 
-function InstrumentModal({ portfolio, ticker, onClose }: { portfolio: string; ticker: string; onClose: () => void }) {
+export function InstrumentModal({ portfolio, ticker, onClose }: { portfolio: string; ticker: string; onClose: () => void }) {
   const [d, setD] = useState<any>(null);
   const [error, setError] = useState('');
   useEffect(() => {

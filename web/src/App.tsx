@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { Summary } from "./views/Summary";
 import { Composition } from "./views/Composition";
+import { Mapa } from "./views/Mapa";
 import { Returns } from "./views/Returns";
 import { ValueContrib } from "./views/ValueContrib";
 import { Annual } from "./views/Annual";
@@ -23,6 +24,7 @@ import {
   LayoutDashboard,
   LineChart,
   ListOrdered,
+  Map as MapIcon,
   Scale,
   Tags as TagsIcon,
   TrendingUp,
@@ -51,6 +53,13 @@ const VIEWS = [
     section: "info",
     icon: ChartPie,
     label: "Skład",
+    perPortfolio: true,
+  },
+  {
+    id: "mapa",
+    section: "info",
+    icon: MapIcon,
+    label: "Mapa portfela",
     perPortfolio: true,
   },
   {
@@ -266,6 +275,7 @@ export function App() {
               />
             )}
             {view === "composition" && <Composition id={portfolio} />}
+            {view === "mapa" && <Mapa id={portfolio} />}
             {view === "returns" && <Returns id={portfolio} />}
             {view === "value" && <ValueContrib id={portfolio} />}
             {view === "annual" && <Annual id={portfolio} />}

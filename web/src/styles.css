@@ -1361,3 +1361,20 @@ tr.cash-row .row-portfolio {
   .card { break-inside: avoid; border-color: #ccc; }
   body { background: #fff; }
 }
+
+/* ── Mapa portfela (treemap) ── */
+.map-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.legend-bar {
+  display: inline-block;
+  width: 140px;
+  height: 10px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+}

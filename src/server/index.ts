@@ -100,6 +100,26 @@ app.get('/api/portfolio/:id', async (c) => {
   const twr = twrIndex(s);
   const state = loadState();
   const accounts = state.config.accounts;
+  // per-ticker change for the map: compare value/qty (per-unit value) so a buy or
+  // sell between the two dates does not show up as a price move
+  const last = s.days.length - 1;
+  const y = +s.days[last].slice(0, 4);
+  let ytd = last;
+  while (ytd >= 0 && s.days[ytd] > `${y - 1}-12-31`) ytd--;
+  const chg = (v: number[], q: number[], from: number, to: number) => {
+    if (from < 0 || from >= to) return null;
+    const q1 = q[to];
+    const q0 = q[from];
+    if (!(q1 > 1e-9) || !(q0 > 1e-9)) return null;
+    const pu1 = v[to] / q1;
+    const pu0 = v[from] / q0;
+    if (!(pu0 > 0)) return null;
+    return { pln: r2(q1 * (pu1 - pu0)), pct: Math.round((pu1 / pu0 - 1) * 1e4) / 100 };
+  };
+  const tickerChanges: Record<string, { d1: ReturnType<typeof chg>; ytd: ReturnType<typeof chg> }> = {};
+  for (const [t, is] of Object.entries(p.instruments)) {
+    tickerChanges[t] = { d1: chg(is.value, is.qty, last - 1, last), ytd: chg(is.value, is.qty, ytd, last) };
+  }
   return c.json({
     id: p.id,
     name: p.name,
@@ -114,6 +134,7 @@ app.get('/api/portfolio/:id', async (c) => {
     annual: annualStats(s),
     positions: p.positions,
     cash: p.cash,
+    tickerChanges,
     accounts,
     warnings: p.warnings,
     goldSellSpreadPct: state.config.goldSellSpreadPct,
