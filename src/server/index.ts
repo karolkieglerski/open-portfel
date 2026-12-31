@@ -478,6 +478,20 @@ app.put('/api/accounts', async (c) => {
   return c.json(acc);
 });
 
+app.delete('/api/accounts', async (c) => {
+  const { portfolio, name } = (await c.req.json().catch(() => ({}))) as { portfolio?: string; name?: string };
+  if (!portfolio || !name) return c.json({ error: 'Podaj portfel i nazwę konta' }, 400);
+  const state = loadState();
+  const before = state.config.accounts.length;
+  state.config.accounts = state.config.accounts.filter((a) => !(a.portfolio === portfolio && a.name === name));
+  if (state.config.accounts.length === before) return c.json({ error: 'Nie znaleziono konta' }, 404);
+  const used = state.operations.filter((o) => o.portfolio === portfolio && (o.account === name || o.cashAccount === name)).length;
+  if (used) return c.json({ error: `Konto „${name}” ma ${used} operacji — najpierw usuń operacje albo zmień ich konto.` }, 400);
+  writeJson('config.json', state.config);
+  invalidate();
+  return c.json({ ok: true });
+});
+
 /** Strip IKE/IKZE markers from account names and move them into the kind flag (with ledger rename). */
 app.post('/api/accounts/normalize', async (c) => {
   const state = loadState();

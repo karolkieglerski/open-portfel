@@ -1396,3 +1396,56 @@ tr.cash-row .row-portfolio {
   border-radius: 5px;
   border: 1px solid var(--line);
 }
+
+/* ── Portfele i grupy: tabele z wierszem dodawania w kolumnach ── */
+.cfg-table input,
+.cfg-table select {
+  width: 100%;
+  min-width: 0;
+}
+.cfg-table th.r:last-child,
+.cfg-table td.r:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+.cfg-table tr.row-add td {
+  border-top: 2px solid var(--line);
+  background: #f8fafc;
+}
+.cfg-table .add-btn {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cfg-table .members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.cfg-table .members label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* horizontal scroll + usable field widths for the config tables */
+.cfg-scroll {
+  overflow-x: auto;
+  margin-top: 10px;
+}
+.cfg-table {
+  min-width: 540px;
+}
+.cfg-table.cfg-accounts {
+  min-width: 800px;
+}
+.cfg-table select {
+  min-width: 108px;
+}
+.cfg-table input:not([type="checkbox"]) {
+  min-width: 130px;
+}
