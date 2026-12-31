@@ -9,7 +9,8 @@ import { computeAll, effectiveOperations, type MarketData } from '../engine/engi
 import { fetchYahooMax } from '../engine/market';
 import { annualStats, cpiAnnual, indexOfDate, periodStats, twrIndex } from '../engine/returns';
 import { rebalance, resolveTargets, type RebalanceMode } from '../engine/rebalance';
-import { getPit38, saveTaxSettings, type TaxSettings } from '../engine/tax';
+import { getPit38, loadTaxSettings, saveTaxSettings, type TaxSettings } from '../engine/tax';
+import { kindFromName, renameAccountReferences, renamePit38Keys, stripKindMarkers } from '../engine/accounts';
 import { DATA, ROOT, loadState, newId, readJson, saveBrokerPrices, saveOperations, writeJson } from '../engine/store';
 import type { BrokerQuote } from '../importers/common';
 import type { Instrument, Model, Operation, TagTarget } from '../engine/types';
@@ -269,14 +270,231 @@ app.put('/api/model', async (c) => {
   return c.json(body);
 });
 
+// ---------- portfolios & groups (config.json) ----------
+const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ł/g, 'l')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+
+app.get('/api/config', (c) => {
+  const { config } = loadState();
+  return c.json({ portfolios: config.portfolios, groups: config.groups, accounts: config.accounts });
+});
+
+app.post('/api/portfolios', async (c) => {
+  const { name, kind } = (await c.req.json()) as { name?: string; kind?: 'IKE' | 'IKZE' | 'regular' };
+  if (!name?.trim()) return c.json({ error: 'Podaj nazwę portfela' }, 400);
+  const state = loadState();
+  const id = slug(name);
+  if (!id) return c.json({ error: 'Nazwa nie daje się zamienić na identyfikator' }, 400);
+  if (state.config.portfolios.some((p) => p.id === id) || state.config.groups.some((g) => g.id === id))
+    return c.json({ error: `Identyfikator „${id}” już istnieje` }, 400);
+  state.config.portfolios.push({ id, name: name.trim(), currency: 'PLN', ...(kind && kind !== 'regular' ? { kind } : {}) });
+  writeJson('config.json', state.config);
+  // a portfolio without a model would be invisible in Rebalancing
+  if (!state.model.models.some((m) => m.scope === id)) {
+    state.model.models.push({ scope: id, targets: [] });
+    writeJson('model.json', state.model);
+  }
+  invalidate();
+  return c.json({ id });
+});
+
+app.put('/api/portfolios/:id', async (c) => {
+  const id = c.req.param('id');
+  const { name, kind } = (await c.req.json()) as { name?: string; kind?: 'IKE' | 'IKZE' | 'regular' };
+  const state = loadState();
+  const p = state.config.portfolios.find((x) => x.id === id);
+  if (!p) return c.json({ error: 'Nie znaleziono portfela' }, 404);
+  if (name != null && name.trim()) p.name = name.trim();
+  if (kind === 'IKE' || kind === 'IKZE') p.kind = kind;
+  else if (kind === 'regular') delete p.kind;
+  writeJson('config.json', state.config);
+  invalidate();
+  return c.json(p);
+});
+
+app.delete('/api/portfolios/:id', async (c) => {
+  const id = c.req.param('id');
+  const state = loadState();
+  if (!state.config.portfolios.some((x) => x.id === id)) return c.json({ error: 'Nie znaleziono portfela' }, 404);
+  const ops = state.operations.filter((o) => o.portfolio === id).length;
+  const insts = Object.values(state.instruments).filter((i) => i.portfolio === id).length;
+  const accs = state.config.accounts.filter((a) => a.portfolio === id).length;
+  if (ops || insts || accs)
+    return c.json({ error: `Portfel „${id}” ma powiązane dane: operacji ${ops}, walorów ${insts}, kont ${accs}. Usuń je najpierw.` }, 400);
+  state.config.portfolios = state.config.portfolios.filter((x) => x.id !== id);
+  writeJson('config.json', state.config);
+  state.model.models = state.model.models.filter((m) => m.scope !== id);
+  writeJson('model.json', state.model);
+  invalidate();
+  return c.json({ ok: true });
+});
+
+app.post('/api/groups', async (c) => {
+  const { name, members } = (await c.req.json()) as { name?: string; members?: string[] };
+  if (!name?.trim()) return c.json({ error: 'Podaj nazwę grupy' }, 400);
+  const state = loadState();
+  const id = slug(name);
+  if (!id) return c.json({ error: 'Nazwa nie daje się zamienić na identyfikator' }, 400);
+  if (state.config.portfolios.some((p) => p.id === id) || state.config.groups.some((g) => g.id === id))
+    return c.json({ error: `Identyfikator „${id}” już istnieje` }, 400);
+  const mem = (members ?? []).filter((m) => state.config.portfolios.some((p) => p.id === m));
+  if (!mem.length) return c.json({ error: 'Wybierz co najmniej jeden portfel w grupie' }, 400);
+  state.config.groups.push({ id, name: name.trim(), members: mem });
+  writeJson('config.json', state.config);
+  // group model carries member weights (equal split by default)
+  if (!state.model.models.some((m) => m.scope === id)) {
+    const w = Math.round((100 / mem.length) * 100) / 100;
+    state.model.models.push({ scope: id, targets: [], portfolios: Object.fromEntries(mem.map((m) => [m, w])) });
+    writeJson('model.json', state.model);
+  }
+  invalidate();
+  return c.json({ id });
+});
+
+app.put('/api/groups/:id', async (c) => {
+  const id = c.req.param('id');
+  const { name, members } = (await c.req.json()) as { name?: string; members?: string[] };
+  const state = loadState();
+  const g = state.config.groups.find((x) => x.id === id);
+  if (!g) return c.json({ error: 'Nie znaleziono grupy' }, 404);
+  if (name != null && name.trim()) g.name = name.trim();
+  if (members != null) {
+    const mem = members.filter((m) => state.config.portfolios.some((p) => p.id === m));
+    if (!mem.length) return c.json({ error: 'Grupa musi mieć co najmniej jeden portfel' }, 400);
+    g.members = mem;
+    // keep member weights in sync (equal split for new members, drop removed)
+    const model = state.model.models.find((m) => m.scope === id);
+    if (model?.portfolios) {
+      const next: Record<string, number> = {};
+      const kept = mem.filter((m) => model.portfolios![m] != null);
+      const keptSum = kept.reduce((s, m) => s + model.portfolios![m], 0);
+      const fresh = mem.filter((m) => model.portfolios![m] == null);
+      if (fresh.length && keptSum > 0 && keptSum < 100) {
+        const share = (100 - keptSum) / fresh.length;
+        for (const m of kept) next[m] = model.portfolios![m];
+        for (const m of fresh) next[m] = Math.round(share * 100) / 100;
+      } else if (fresh.length) {
+        const w = Math.round((100 / mem.length) * 100) / 100;
+        for (const m of mem) next[m] = w;
+      } else {
+        for (const m of kept) next[m] = model.portfolios![m];
+      }
+      model.portfolios = next;
+      model.targets = [];
+      writeJson('model.json', state.model);
+    }
+  }
+  writeJson('config.json', state.config);
+  invalidate();
+  return c.json(g);
+});
+
+app.delete('/api/groups/:id', async (c) => {
+  const id = c.req.param('id');
+  const state = loadState();
+  if (!state.config.groups.some((x) => x.id === id)) return c.json({ error: 'Nie znaleziono grupy' }, 404);
+  state.config.groups = state.config.groups.filter((x) => x.id !== id);
+  writeJson('config.json', state.config);
+  state.model.models = state.model.models.filter((m) => m.scope !== id);
+  writeJson('model.json', state.model);
+  invalidate();
+  return c.json({ ok: true });
+});
+
+// ---------- accounts (type flag + clean names) ----------
+app.post('/api/accounts', async (c) => {
+  const body = (await c.req.json()) as { portfolio: string; name: string; kind?: string; broker?: string; brokerAccountNo?: string };
+  if (!body.portfolio || !body.name?.trim()) return c.json({ error: 'Podaj portfel i nazwę konta' }, 400);
+  const state = loadState();
+  if (!state.config.portfolios.some((p) => p.id === body.portfolio)) return c.json({ error: 'Nieznany portfel' }, 400);
+  if (state.config.accounts.some((a) => a.portfolio === body.portfolio && a.name === body.name.trim()))
+    return c.json({ error: 'Konto o tej nazwie już istnieje' }, 400);
+  state.config.accounts.push({
+    portfolio: body.portfolio,
+    name: body.name.trim(),
+    kind: (body.kind as any) || 'regular',
+    ...(body.broker ? { broker: body.broker as any } : {}),
+    ...(body.brokerAccountNo?.trim() ? { brokerAccountNo: body.brokerAccountNo.trim() } : {}),
+  });
+  writeJson('config.json', state.config);
+  invalidate();
+  return c.json({ ok: true });
+});
+
+app.put('/api/accounts', async (c) => {
+  const body = (await c.req.json()) as {
+    portfolio: string;
+    oldName: string;
+    name?: string;
+    kind?: string;
+    broker?: string;
+    brokerAccountNo?: string;
+  };
+  const state = loadState();
+  const acc = state.config.accounts.find((a) => a.portfolio === body.portfolio && a.name === body.oldName);
+  if (!acc) return c.json({ error: 'Nie znaleziono konta' }, 404);
+  const newName = body.name?.trim() || body.oldName;
+  if (newName !== body.oldName) {
+    if (state.config.accounts.some((a) => a.portfolio === body.portfolio && a.name === newName))
+      return c.json({ error: `Konto „${newName}” już istnieje w tym portfelu` }, 400);
+    renameAccountReferences(state.operations, body.portfolio, body.oldName, newName);
+    const tax = loadTaxSettings();
+    renamePit38Keys(tax, body.portfolio, body.oldName, newName);
+    saveTaxSettings({ accountIncluded: tax.accountIncluded });
+    acc.name = newName;
+  }
+  if (body.kind) (acc as any).kind = body.kind;
+  if (body.broker !== undefined) (acc as any).broker = body.broker || undefined;
+  if (body.brokerAccountNo !== undefined) acc.brokerAccountNo = body.brokerAccountNo.trim() || undefined;
+  writeJson('config.json', state.config);
+  writeJson('operations.json', state.operations);
+  invalidate();
+  return c.json(acc);
+});
+
+/** Strip IKE/IKZE markers from account names and move them into the kind flag (with ledger rename). */
+app.post('/api/accounts/normalize', async (c) => {
+  const state = loadState();
+  const changes: { portfolio: string; from: string; to: string; kind: string }[] = [];
+  for (const acc of state.config.accounts) {
+    const detected = kindFromName(acc.name);
+    if (!detected) continue;
+    if (acc.kind !== 'IKE' && acc.kind !== 'IKZE') acc.kind = detected;
+    let clean = stripKindMarkers(acc.name);
+    if (!clean) clean = acc.broker ? acc.broker.toUpperCase() : 'Konto';
+    // avoid a collision with another account in the same portfolio
+    if (clean !== acc.name && state.config.accounts.some((a) => a !== acc && a.portfolio === acc.portfolio && a.name === clean)) {
+      clean = `${clean}${acc.brokerAccountNo ? ' ' + acc.brokerAccountNo.slice(-4) : ' 2'}`;
+    }
+    if (clean !== acc.name) {
+      renameAccountReferences(state.operations, acc.portfolio, acc.name, clean);
+      const tax = loadTaxSettings();
+      renamePit38Keys(tax, acc.portfolio, acc.name, clean);
+      saveTaxSettings({ accountIncluded: tax.accountIncluded });
+      changes.push({ portfolio: acc.portfolio, from: acc.name, to: clean, kind: acc.kind });
+      acc.name = clean;
+    }
+  }
+  writeJson('config.json', state.config);
+  writeJson('operations.json', state.operations);
+  invalidate();
+  return c.json({ changes });
+});
+
 app.post('/api/rebalance', async (c) => {
   // `targets` (optional) = unsaved weights from the editor, for a live preview
   const { scope, cash, mode, targets, minTrade } = (await c.req.json()) as { scope: string; cash: number; mode: RebalanceMode; targets?: TagTarget[]; minTrade?: number };
   const { result } = (await getComputed()).result;
   const state = loadState();
   const p = result.portfolios.find((x) => x.id === scope);
-  const model = state.model.models.find((m) => m.scope === scope);
-  if (!p || !model) return c.json({ error: 'Brak portfela lub wzorca' }, 400);
+  if (!p) return c.json({ error: 'Brak portfela' }, 400);
   const last = p.series.days.length - 1;
   const values: Record<string, number> = {};
   for (const [t, arr] of Object.entries(p.series.tagValues)) values[t] = arr[last];
@@ -387,7 +605,7 @@ app.post('/api/import/preview', async (c) => {
   let account = (form.account as string) || '';
   try {
     if (!account) {
-      const probe = parseImport(broker, buf, { portfolio: portfolio || 'dlugo', account: '?', instruments: state.instruments }, file.name, []);
+      const probe = parseImport(broker, buf, { portfolio: portfolio || state.config.portfolios[0]?.id || '', account: '?', instruments: state.instruments }, file.name, []);
       const acc = resolveAccount(state.config, broker, probe.detectedAccount, portfolio || undefined);
       if (acc) {
         account = acc.name;

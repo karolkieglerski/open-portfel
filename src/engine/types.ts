@@ -63,6 +63,8 @@ export interface Portfolio {
   id: string;
   name: string;
   currency: 'PLN';
+  /** IKE/IKZE wrapper for the whole portfolio; accounts inside usually share the type */
+  kind?: 'IKE' | 'IKZE' | 'regular';
 }
 
 export interface Group {

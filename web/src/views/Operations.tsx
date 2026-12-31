@@ -139,6 +139,19 @@ function AddForm({ data, instruments, onDone }: { data: any; instruments: any[];
   const [error, setError] = useState('');
   const set = (k: string, v: any) => setF((x: any) => ({ ...x, [k]: v }));
   const accounts = data.accounts.filter((a: any) => a.portfolio === f.portfolio);
+  const chosenAccount = data.accounts.find((a: any) => a.portfolio === f.portfolio && a.name === f.account);
+  const chosenPortfolio = data.portfolios.find((p: any) => p.id === f.portfolio);
+  const accKind = chosenAccount?.kind;
+  const portKind = chosenPortfolio?.kind;
+  const isWrapper = (k?: string) => k === 'IKE' || k === 'IKZE';
+  // warn on a real clash: an IKE/IKZE account used outside a matching wrapper portfolio,
+  // or IKE vs IKZE mismatch. A plain account inside an IKE portfolio is fine (portfolio flag covers it).
+  const kindWarning =
+    isWrapper(accKind) && portKind !== accKind
+      ? `Konto „${f.account}” to ${accKind}, a portfel „${chosenPortfolio?.name}”${isWrapper(portKind) ? ` to ${portKind}` : ' nie jest oznaczony jako IKE/IKZE'} — upewnij się, że operacja trafia do właściwej ewidencji.`
+      : isWrapper(portKind) && isWrapper(accKind) && portKind !== accKind
+        ? `Portfel jest oznaczony jako ${portKind}, a konto „${f.account}” to ${accKind}.`
+        : '';
   const isTrade = f.type === 'BUY' || f.type === 'SELL';
   const known = instruments.find((i) => i.ticker === f.ticker);
   const computed = isTrade && f.quantity && f.price ? (f.type === 'BUY' ? -1 : 1) * (+f.quantity * +String(f.price).replace(',', '.')) - (+f.fee || 0) : null;
@@ -220,6 +233,7 @@ function AddForm({ data, instruments, onDone }: { data: any; instruments: any[];
           </>
         )}
       </div>
+      {kindWarning && <div className="warn" style={{ marginTop: 8 }}>⚠ {kindWarning}</div>}
       {isTrade && (
         <div className="row" style={{ marginTop: 8 }}>
           <input placeholder="Ilość" value={f.quantity} onChange={(e) => set('quantity', e.target.value)} style={{ width: 100 }} />

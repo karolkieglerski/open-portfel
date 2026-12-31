@@ -105,6 +105,7 @@ export function Import({ onChange }: { onChange: () => void }) {
                 .map((a: any) => (
                   <option key={a.portfolio + a.name} value={a.name}>
                     {a.name}
+                    {a.kind === 'IKE' || a.kind === 'IKZE' ? ` [${a.kind}]` : a.kind && a.kind !== 'regular' ? ` (${a.kind})` : ''}
                   </option>
                 ))}
             </select>

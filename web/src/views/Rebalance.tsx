@@ -10,7 +10,11 @@ export function Rebalance({ onChange }: { onChange: () => void }) {
   const [model, setModel] = useState<any>(null);
   const [tags, setTags] = useState<string[]>([]);
   const [summary, setSummary] = useState<any>(null);
-  const [scope, setScope] = useState<string>('');
+  const [scope, setScopeState] = useState<string>(() => localStorage.getItem('rebalanceScope') ?? '');
+  const setScope = (s: string) => {
+    localStorage.setItem('rebalanceScope', s);
+    setScopeState(s);
+  };
   const [cash, setCash] = useState<string>('');
   const [mode, setMode] = useState<Mode>('buy');
   const [res, setRes] = useState<any>(null);
@@ -21,13 +25,26 @@ export function Rebalance({ onChange }: { onChange: () => void }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api('/api/model').then((m) => {
-      setModel(m);
-      setScope((s) => s || m.models[0]?.scope || '');
-    });
+    api('/api/model').then(setModel);
     api('/api/summary').then(setSummary);
     api('/api/instruments').then((r) => setTags(r.tags));
   }, []);
+  // pick a valid scope once the portfolio list is known (remember the choice across remounts)
+  useEffect(() => {
+    if (!summary) return;
+    const ids = summary.portfolios.map((p: any) => p.id);
+    setScopeState((cur) => {
+      if (cur && ids.includes(cur)) return cur;
+      const saved = localStorage.getItem('rebalanceScope');
+      const next =
+        (saved && ids.includes(saved) && saved) ||
+        summary.portfolios.find((p: any) => p.isGroup)?.id ||
+        ids[0] ||
+        '';
+      if (next) localStorage.setItem('rebalanceScope', next);
+      return next;
+    });
+  }, [summary]);
 
   const run = (c = cash, useDraft = edit) => {
     if (!scope) return;
@@ -56,9 +73,27 @@ export function Rebalance({ onChange }: { onChange: () => void }) {
 
 
   if (!model || !summary) return <div className="muted">Ładuję…</div>;
-  const m = model.models.find((x: any) => x.scope === scope);
+  const realM = model.models.find((x: any) => x.scope === scope);
+  const groupCfg = summary.config?.groups?.find((g: any) => g.id === scope);
+  const scopeIsGroup =
+    !!summary.portfolios.find((p: any) => p.id === scope && p.isGroup) || !!groupCfg;
+  // a scope without a saved model gets an empty draft (materialized in model state on first edit/save)
+  const m: any =
+    realM ??
+    (scopeIsGroup
+      ? {
+          scope,
+          targets: [],
+          portfolios: Object.fromEntries(
+            (groupCfg?.members ?? []).map((id: string, _i: number, arr: string[]) => [
+              id,
+              Math.round((100 / arr.length) * 100) / 100,
+            ]),
+          ),
+        }
+      : { scope, targets: [] });
   const nameOf = (id: string) => summary.portfolios.find((p: any) => p.id === id)?.name ?? id;
-  const isGroupModel = !!m?.portfolios;
+  const isGroupModel = !!m.portfolios;
   const effTargets = deriveTargets(model, scope);
   const sumT = isGroupModel
     ? Object.values(m.portfolios).reduce((s: number, w: any) => s + (+w || 0), 0)
@@ -67,14 +102,23 @@ export function Rebalance({ onChange }: { onChange: () => void }) {
       : 0;
   const setPortfolioWeight = (p: string, w: number) => {
     const next = structuredClone(model);
-    next.models.find((x: any) => x.scope === scope).portfolios[p] = w;
+    let mm = next.models.find((x: any) => x.scope === scope);
+    if (!mm) {
+      mm = { scope, targets: [], portfolios: { ...m.portfolios } };
+      next.models.push(mm);
+    }
+    mm.portfolios[p] = w;
     setModel(next);
   };
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
   const setTargets = (fn: (t: any[]) => any[]) => {
     const next = structuredClone(model);
-    const mm = next.models.find((x: any) => x.scope === scope);
-    mm.targets = fn(mm.targets);
+    let mm = next.models.find((x: any) => x.scope === scope);
+    if (!mm) {
+      mm = { scope, targets: [] };
+      next.models.push(mm);
+    }
+    mm.targets = fn(mm.targets ?? []);
     setModel(next);
   };
   // a row may show a tag with value but no target yet: editing it adds the target
@@ -83,6 +127,16 @@ export function Rebalance({ onChange }: { onChange: () => void }) {
   const setTarget = (tag: string, target: number) => patch(tag, { target });
   const addTarget = (tag: string) => tag && setTargets((ts) => [...ts, { tag, target: 0 }]);
   const removeTarget = (tag: string) => setTargets((ts) => ts.filter((x) => x.tag !== tag));
+  // insert the draft model entry into model state before editing (mutation helpers need it)
+  const materialize = () => {
+    setModel((prev: any) => {
+      if (prev.models.some((x: any) => x.scope === scope)) return prev;
+      const entry = isGroupModel
+        ? { scope, targets: [], portfolios: { ...m.portfolios } }
+        : { scope, targets: [] };
+      return { ...prev, models: [...prev.models, entry] };
+    });
+  };
   const cashTag = res?.cashTag ?? 'Gotówka';
   const freeTags = (current: string) => tags.filter((x) => x !== cashTag && (x === current || !m.targets.some((o: any) => o.tag === x) && !res?.rows.some((r: any) => r.tag === x)));
   // while editing, target/band/status come straight from the draft (instant); amounts follow from the API a moment later
@@ -97,7 +151,10 @@ export function Rebalance({ onChange }: { onChange: () => void }) {
 
   const saveModel = async () => {
     if (Math.abs(sumT - 100) > 0.01) return setError(`${isGroupModel ? 'Wagi portfeli' : 'Wagi'} sumują się do ${num(sumT)}%, a powinny do 100%`);
-    await api('/api/model', { method: 'PUT', json: model });
+    const payload = structuredClone(model);
+    if (!payload.models.some((x: any) => x.scope === scope)) payload.models.push(m);
+    await api('/api/model', { method: 'PUT', json: payload });
+    setModel(payload);
     setEdit(false);
     run();
     onChange();
@@ -109,9 +166,9 @@ export function Rebalance({ onChange }: { onChange: () => void }) {
         <div className="row" style={{ gap: 18 }}>
           <span>Portfel wzorcowy dla</span>
           <div className="seg">
-            {model.models.map((x: any) => (
-              <button key={x.scope} className={scope === x.scope ? 'active' : ''} onClick={() => setScope(x.scope)}>
-                {nameOf(x.scope)}
+            {summary.portfolios.map((x: any) => (
+              <button key={x.id} className={scope === x.id ? 'active' : ''} onClick={() => setScope(x.id)}>
+                {x.name}
               </button>
             ))}
           </div>
@@ -225,7 +282,7 @@ export function Rebalance({ onChange }: { onChange: () => void }) {
               ))}
             </div>
             {!edit ? (
-              <button onClick={() => setEdit(true)}>{isGroupModel ? 'Edytuj wagi portfeli' : 'Edytuj wagi'}</button>
+              <button onClick={() => { materialize(); setEdit(true); }}>{isGroupModel ? 'Edytuj wagi portfeli' : 'Edytuj wagi'}</button>
             ) : (
               <div className="row">
                 <span className={'sum-pill ' + (Math.abs(sumT - 100) > 0.01 ? 'bad' : 'ok')}>
@@ -339,7 +396,7 @@ export function Rebalance({ onChange }: { onChange: () => void }) {
                                   {String(d).replace('.', ',')}
                                 </button>
                               ))}
-                              <input type="number" step="0.5" min={0} value={t?.target ?? 0} onChange={(e) => setTarget(r.tag, +e.target.value)} />
+                              <WeightInput value={t?.target ?? 0} onCommit={(v) => setTarget(r.tag, v)} />
                               {[0.5, 1, 5].map((d) => (
                                 <button key={d} className="step-btn" onClick={() => setTarget(r.tag, Math.min(100, Math.round((rawTarget + d) * 10) / 10))}>
                                   +{String(d).replace('.', ',')}
@@ -436,6 +493,41 @@ function deriveTargets(model: any, scope: string): any[] {
 
 const PORTFOLIO_COLORS = ['#334155', '#f59e0b', '#0891b2', '#db2777'];
 
+/**
+ * Numeric weight field that keeps a local string while focused. Binding the input
+ * straight to a number from state makes React fight intermediate typing ("12.",
+ * clearing, select-all-then-type) and corrupts the value — this commits parsed
+ * numbers on every valid keystroke but lets the text itself be edited freely.
+ */
+function WeightInput({ value, onCommit, step = 0.5, min = 0, max = 100 }: { value: number; onCommit: (v: number) => void; step?: number; min?: number; max?: number }) {
+  const [text, setText] = useState<string | null>(null);
+  const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v * 100) / 100));
+  return (
+    <input
+      type="number"
+      step={step}
+      min={min}
+      max={max}
+      value={text ?? String(Math.round((value || 0) * 100) / 100)}
+      onFocus={(e) => {
+        setText(String(value || ''));
+        requestAnimationFrame(() => e.target.select());
+      }}
+      onChange={(e) => {
+        const raw = e.target.value.replace(',', '.');
+        setText(raw);
+        if (raw !== '' && raw !== '.' && isFinite(+raw)) onCommit(clamp(+raw));
+      }}
+      onBlur={() => {
+        const raw = (text ?? '').replace(',', '.');
+        if (raw === '' || raw === '.') onCommit(0);
+        else if (isFinite(+raw)) onCommit(clamp(+raw));
+        setText(null);
+      }}
+    />
+  );
+}
+
 /** −5 −1 −0,5 [value] +0,5 +1 +5 */
 function Stepper({ value, onChange }: { value: number; onChange: (v: number) => void }) {
   const step = (d: number) => onChange(Math.min(100, Math.max(0, Math.round((value + d) * 10) / 10)));
@@ -446,7 +538,7 @@ function Stepper({ value, onChange }: { value: number; onChange: (v: number) => 
           {String(d).replace('.', ',')}
         </button>
       ))}
-      <input type="number" step="0.5" min={0} value={value} onChange={(e) => onChange(+e.target.value)} />
+      <WeightInput value={value} onCommit={onChange} />
       {[0.5, 1, 5].map((d) => (
         <button key={d} className="step-btn" onClick={() => step(d)}>
           +{String(d).replace('.', ',')}

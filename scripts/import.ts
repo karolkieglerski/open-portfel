@@ -16,7 +16,7 @@ const broker = (opt('broker') as Broker) ?? detectBroker(file, buf);
 if (!broker) throw new Error('Nie rozpoznano brokera, użyj --broker xtb|mbank|revolut');
 const state = loadState();
 let account = opt('account');
-let portfolio = opt('portfolio') ?? 'dlugo';
+let portfolio = opt('portfolio') ?? state.config.portfolios[0]?.id ?? '';
 if (!account) {
   const probe = parseImport(broker, buf, { portfolio, account: '?', instruments: state.instruments }, path.basename(file), []);
   const acc = resolveAccount(state.config, broker, probe.detectedAccount, opt('portfolio'));

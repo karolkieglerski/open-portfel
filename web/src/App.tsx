@@ -11,6 +11,7 @@ import { Rebalance } from "./views/Rebalance";
 import { Tags } from "./views/Tags";
 import { Operations } from "./views/Operations";
 import { Import } from "./views/Import";
+import { Portfele } from "./views/Portfele";
 import { Pit38 } from "./views/Pit38";
 import {
   ArrowLeftRight,
@@ -29,6 +30,7 @@ import {
   Tags as TagsIcon,
   TrendingUp,
   Upload,
+  Wallet,
   type LucideIcon,
 } from "lucide-react";
 
@@ -125,6 +127,13 @@ const VIEWS = [
     label: "Import",
     perPortfolio: false,
   },
+  {
+    id: "portfele",
+    section: "data",
+    icon: Wallet,
+    label: "Portfele i grupy",
+    perPortfolio: false,
+  },
 ] as const satisfies readonly {
   id: string;
   section: (typeof SECTIONS)[number]["id"];
@@ -140,8 +149,9 @@ export function App() {
     () => (location.hash.slice(1) as ViewId) || "summary",
   );
   const [summary, setSummary] = useState<any>(null);
-  // every start opens the combined view of all portfolios
-  const [portfolio, setPortfolio] = useState<string>("razem");
+  // every start opens the combined view of all portfolios (falls back to the first
+  // available group/portfolio — an empty install has neither)
+  const [portfolio, setPortfolio] = useState<string>("");
   const [untagged, setUntagged] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [version, setVersion] = useState(0);
@@ -162,6 +172,14 @@ export function App() {
       setUntagged(r.instruments.filter((i: any) => i.used && !i.tag).length),
     );
   }, [version]);
+  // resolve the default portfolio once the list is known (and when it changes)
+  useEffect(() => {
+    if (!summary) return;
+    const ids = summary.portfolios.map((p: any) => p.id);
+    setPortfolio((cur) =>
+      cur && ids.includes(cur) ? cur : (summary.portfolios.find((p: any) => p.isGroup)?.id ?? ids[0] ?? ""),
+    );
+  }, [summary]);
   useEffect(() => {
     location.hash = view;
   }, [view]);
@@ -266,6 +284,17 @@ export function App() {
         {error && <div className="error">{error}</div>}
         {!summary ? (
           <div className="muted">Liczę portfel…</div>
+        ) : summary.portfolios.length === 0 && view !== "portfele" ? (
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Zacznij od utworzenia portfela</h3>
+            <p className="muted">
+              Nie masz jeszcze żadnego portfela. Utwórz pierwszy portfel (np. „Długoterminowy”),
+              a potem dodaj operacje ręcznie lub zaimportuj raport brokera.
+            </p>
+            <button onClick={() => setView("portfele")}>
+              <Wallet size={14} aria-hidden /> Portfele i grupy
+            </button>
+          </div>
         ) : (
           <div key={version}>
             {view === "summary" && (
@@ -274,17 +303,18 @@ export function App() {
                 onOpen={(id) => (setPortfolio(id), setView("returns"))}
               />
             )}
-            {view === "composition" && <Composition id={portfolio} />}
-            {view === "mapa" && <Mapa id={portfolio} />}
-            {view === "returns" && <Returns id={portfolio} />}
-            {view === "value" && <ValueContrib id={portfolio} />}
-            {view === "annual" && <Annual id={portfolio} />}
-            {view === "structure" && <Structure id={portfolio} />}
+            {view === "composition" && portfolio && <Composition id={portfolio} />}
+            {view === "mapa" && portfolio && <Mapa id={portfolio} />}
+            {view === "returns" && portfolio && <Returns id={portfolio} />}
+            {view === "value" && portfolio && <ValueContrib id={portfolio} />}
+            {view === "annual" && portfolio && <Annual id={portfolio} />}
+            {view === "structure" && portfolio && <Structure id={portfolio} />}
             {view === "rebalance" && <Rebalance onChange={reload} />}
             {view === "pit38" && <Pit38 />}
             {view === "tags" && <Tags onChange={reload} />}
             {view === "operations" && <Operations onChange={reload} />}
             {view === "import" && <Import onChange={reload} />}
+            {view === "portfele" && <Portfele onChange={reload} />}
           </div>
         )}
       </main>
