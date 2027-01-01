@@ -125,6 +125,8 @@ aside {
   position: sticky;
   top: 0;
   height: 100vh;
+  max-height: 100vh;
+  overflow: hidden;
 }
 aside h1 {
   font-size: 18px;
@@ -134,6 +136,22 @@ aside nav {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #334155 transparent;
+}
+aside nav::-webkit-scrollbar {
+  width: 8px;
+}
+aside nav::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 8px;
+}
+.aside-head,
+.aside-foot {
+  flex-shrink: 0;
 }
 aside nav button {
   background: none;
@@ -1360,4 +1378,74 @@ tr.cash-row .row-portfolio {
   main { padding: 0; max-width: none; }
   .card { break-inside: avoid; border-color: #ccc; }
   body { background: #fff; }
+}
+
+/* ── Mapa portfela (treemap) ── */
+.map-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.legend-bar {
+  display: inline-block;
+  width: 140px;
+  height: 10px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+}
+
+/* ── Portfele i grupy: tabele z wierszem dodawania w kolumnach ── */
+.cfg-table input,
+.cfg-table select {
+  width: 100%;
+  min-width: 0;
+}
+.cfg-table th.r:last-child,
+.cfg-table td.r:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+.cfg-table tr.row-add td {
+  border-top: 2px solid var(--line);
+  background: #f8fafc;
+}
+.cfg-table .add-btn {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cfg-table .members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.cfg-table .members label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* horizontal scroll + usable field widths for the config tables */
+.cfg-scroll {
+  overflow-x: auto;
+  margin-top: 10px;
+}
+.cfg-table {
+  min-width: 540px;
+}
+.cfg-table.cfg-accounts {
+  min-width: 800px;
+}
+.cfg-table select {
+  min-width: 108px;
+}
+.cfg-table input:not([type="checkbox"]) {
+  min-width: 130px;
 }

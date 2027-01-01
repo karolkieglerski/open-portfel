@@ -65,17 +65,25 @@ npm run dev
 
 Otwórz **http://localhost:5180**. API działa na porcie 5181 (zmienisz przez `WEB_PORT` i `API_PORT`).
 
-Po świeżym sklonowaniu aplikacja startuje na **danych przykładowych** z `examples/data/`. Gdy tylko zapiszesz coś własnego (import, operacja, wagi), plik trafi do `data/`, który jest w `.gitignore` – Twoje dane nie wejdą do repozytorium.
+Po świeżym sklonowaniu aplikacja startuje **pusta** (bez portfeli) — pierwszy portfel, grupy i konta dodasz w zakładce **Dane i ustawienia → Portfele i grupy**. Twoje dane trzymane są w `data/`, który jest w `.gitignore` – nie wejdą do repozytorium.
+
+Chcesz obejrzeć aplikację na danych przykładowych (2 portfele + grupa „Wszystkie portfele")?
+
+```bash
+PORTFEL_DEMO=1 npm run dev
+```
 
 ### Własne dane od zera
+
+Najprościej: uruchom `npm run dev`, wejdź w **Portfele i grupy** i utwórz portfel oraz konta (albo dopisz je ręcznie w `data/config.json`). Potem w zakładce **Import** wgraj pliki z brokerów. Instrukcja eksportu z XTB, mBanku i Revoluta jest w samej aplikacji (`data/export-instructions.md`).
+
+Starsza droga przez pliki:
 
 ```bash
 cp examples/data/config.json examples/data/model.json data/
 echo '[]' > data/operations.json
 echo '{}' > data/instruments.json
 ```
-
-Potem w `data/config.json` ustaw swoje portfele i konta, a w zakładce **Import** wgraj pliki z brokerów. Instrukcja eksportu z XTB, mBanku i Revoluta jest w samej aplikacji (`data/export-instructions.md`).
 
 ### Przydatne komendy
 

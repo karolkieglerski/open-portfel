@@ -457,7 +457,10 @@ export function computePit38(state: State, settings: TaxSettings, fx: FxResolver
 
   const accounts: AccountTaxView[] = [...accountStats.entries()].map(([key, st]) => {
     const a = accountMap.get(key);
-    const kind = a?.kind;
+    // an IKE/IKZE flag on the whole portfolio applies to its accounts too (unless the account says otherwise)
+    const portKind = state.config.portfolios.find((p) => p.id === st.portfolio)?.kind;
+    const special = (k?: string) => k === 'IKE' || k === 'IKZE' || k === 'bonds' || k === 'cash';
+    const kind = special(a?.kind) ? a!.kind : special(portKind) ? portKind : a?.kind;
     const defaultIncluded = kind !== 'IKE' && kind !== 'IKZE' && kind !== 'bonds' && kind !== 'cash';
     const included = settings.accountIncluded[key] ?? defaultIncluded;
     let reason = '';

@@ -6,11 +6,13 @@ import type { Config, Instrument, Model, Operation } from './types';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const DATA = path.join(ROOT, 'data');
-/** demo data used when a file is missing in data/ (fresh clone) */
+/** demo data (2 fixed portfolios) used only when PORTFEL_DEMO=1 — default is an empty app */
 export const EXAMPLES = path.join(ROOT, 'examples', 'data');
+const DEMO = process.env.PORTFEL_DEMO === '1';
 
 export function readJson<T>(file: string, fallback: T): T {
-  for (const dir of [DATA, EXAMPLES]) {
+  const dirs = DEMO ? [DATA, EXAMPLES] : [DATA];
+  for (const dir of dirs) {
     const f = path.join(dir, file);
     if (fs.existsSync(f)) return JSON.parse(fs.readFileSync(f, 'utf8'));
   }
